@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Asistente FUESMEN -> Hospital Italiano
 // @namespace    fuesmen.local
-// @version      7.43
+// @version      7.44
 // @description  Asistente multiusuario: login Supabase, worklist y coordinacion (lock al cargar) en la nube. Muestra el N de turno de FUESMEN al lado de cada pedido y lo carga en "Numero de informe". v7: automatizacion SIN TURNO (busca DNI +-3 dias en FUESMEN y anula en Italiano con confirmacion en lote). v7.7: cache local de worklist => la info propia (turnos/badges/contadores) aparece al instante en cada recarga; refresca en segundo plano y repinta solo si cambio. v7.8: el N de pedido aparece en todas las filas (incluidas las sin turno). v7.9: en la grilla de FUESMEN el N° Ref aparece en TODAS las filas del turno (antes solo en la primera) y el badge se renombra a "N° Ref". v7.10: la anulacion SIN TURNO ahora sobrevive las recargas (cola en localStorage), procesa en tandas de 20 con confirmacion entre tandas y boton PARAR; ya no se marca anulado si no se encontro el boton baja(). v7.11: tras cada accion la vista vuelve al tope (el postback de GeneXus saltaba al fondo); se cancela si el usuario scrollea y se respeta la carga en lote. v7.26: boton copiar N Turno en grilla FUESMEN (HIS). v7.28: boton "Otorgar turno" en pendientes -> Vista Semanal + precarga Servicio+Estudio + overlay. v7.29: lee matricula y O.S. del detalle; DNI y matricula clickeables. v7.30: internados autocompleta Aseguradora=FINAMED SA y Cuenta=O.S. v7.31 FIX: cartel en localStorage (todas las pestanas) + no pisa el mensaje de exito. v7.32: cartel arrastrable; Nuevo Turno autocompleta Inst.Derivante=H ITALIANO y marca INT si internado. v7.33: el radio INT es _VMTIPOTURNO value=2 (los radios no tienen label ni id).
 // @updateURL    https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
 // @downloadURL  https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
@@ -1810,7 +1810,7 @@
     '.pmv-hd{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:#f59e0b;color:#fff;font-weight:700;cursor:move;user-select:none;touch-action:none}' +
     '.pmv-hd .pmv-t{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}' +
     '.pmv-hd button{border:0;border-radius:4px;padding:3px 9px;font-weight:700;cursor:pointer;margin-left:4px;font-size:12px}' +
-    '.pmv-pr{background:#fff;color:#b45309}.pmv-mn{background:#fde68a;color:#78350f}.pmv-x{background:#7f1d1d;color:#fff}' +
+    '.pmv-pr,.pmv-zo,.pmv-zi,.pmv-zf{background:#fff;color:#b45309}.pmv-zp{font-size:11px;font-weight:700;color:#fff;margin-right:4px;display:inline-block;min-width:34px;text-align:right}.pmv-mn{background:#fde68a;color:#78350f}.pmv-x{background:#7f1d1d;color:#fff}' +
     '.pmv-bd{flex:1 1 auto;overflow:auto;padding:6px;background:#fff}' +
     '.pmv-bd.pmv-frame{overflow:hidden;padding:0 0 14px 0}.pmv-if{display:block;width:100%;height:100%;border:0;background:#fff}' +
     '.pmv-bd table{width:100%;border-collapse:collapse}' +
@@ -2031,7 +2031,7 @@
       });
   }
   // ajusta (zoom) el pedido completo al tamano del recuadro, sin scroll
-  function fitDoc(fr) {
+  function fitDoc(fr, w) {
     try {
       var d = fr.contentDocument;
       if (!d || !d.documentElement || !d.body) return;
@@ -2041,12 +2041,23 @@
       de.style.zoom = '1'; de.style.width = '620px'; de.style.margin = '0 auto';
       var H = d.body.scrollHeight;
       if (!H) return;
-      var z = Math.max(0.2, Math.min(3, vw / 620, vh / H) * 0.985);
+      var auto = Math.max(0.2, Math.min(3, vw / 620, vh / H) * 0.985);
+      var z = (w && w.zoom) ? w.zoom : auto;
+      if (w) w.curz = z;
       de.style.zoom = String(z);
+      de.style.setProperty('overflow', (w && w.zoom) ? 'auto' : 'hidden', 'important');
+      var lab = fr.closest && fr.closest('.pmv-win') && fr.closest('.pmv-win').querySelector('.pmv-zp');
+      if (lab) lab.textContent = Math.round(z * 100) + '%';
       Array.prototype.forEach.call(d.images, function (im) {
-        if (!im.__pf) { im.__pf = 1; im.addEventListener('load', function () { fitDoc(fr); }); }
+        if (!im.__pf) { im.__pf = 1; im.addEventListener('load', function () { fitDoc(fr, w); }); }
       });
     } catch (e) {}
+  }
+  // zoom manual: factor sobre el zoom actual; w.zoom = null vuelve al ajuste automatico
+  function zoomBy(w, el, f) {
+    w.zoom = Math.max(0.2, Math.min(4, (w.zoom || w.curz || 1) * f));
+    if (el.pmvFrame) fitDoc(el.pmvFrame, w);
+    save();
   }
   function render(w, el, bd) {
     if (!w.pno) { bd.innerHTML = w.html || ''; makeCopyable(bd); return; }
@@ -2061,10 +2072,15 @@
       } catch (e) {}
       var fr = document.createElement('iframe');
       fr.className = 'pmv-if';
-      fr.onload = function () { fitDoc(fr); try { makeCopyableDoc(fr.contentDocument.body); } catch (e) {} };
+      fr.onload = function () {
+        fitDoc(fr, w);
+        try { makeCopyableDoc(fr.contentDocument.body); } catch (e) {}
+        // Ctrl + rueda sobre el pedido = zoom
+        try { fr.contentDocument.addEventListener('wheel', function (ev) { if (!ev.ctrlKey) return; ev.preventDefault(); zoomBy(w, el, ev.deltaY < 0 ? 1.1 : 1 / 1.1); }, { passive: false }); } catch (e) {}
+      };
       bd.innerHTML = ''; bd.appendChild(fr);
       el.pmvFrame = fr;
-      try { new ResizeObserver(function () { fitDoc(fr); }).observe(fr); } catch (e) {}
+      try { new ResizeObserver(function () { fitDoc(fr, w); }).observe(fr); } catch (e) {}
       fr.srcdoc = html;
     }
     if (cached) { show(cached); return; }
@@ -2110,6 +2126,10 @@
     el.className = 'pmv-win' + (w.min ? ' pmv-min' : '');
     el.style.cssText = 'left:' + w.x + 'px;top:' + w.y + 'px;width:' + w.w + 'px;height:' + w.h + 'px;z-index:' + w.z;
     el.innerHTML = '<div class="pmv-hd"><span class="pmv-t"></span><span style="white-space:nowrap">' +
+      '<span class="pmv-zp" title="Zoom actual">100%</span>' +
+      '<button class="pmv-zo" title="Alejar (Ctrl + rueda)">\u2212</button>' +
+      '<button class="pmv-zi" title="Acercar (Ctrl + rueda)">+</button>' +
+      '<button class="pmv-zf" title="Ajustar el pedido al recuadro">Ajustar</button>' +
       '<button class="pmv-pr" title="Imprimir el pedido médico">🖨 Imprimir</button>' +
       '<button class="pmv-mn" title="Minimizar / restaurar">—</button>' +
       '<button class="pmv-x" title="Cerrar">✕</button></span></div><div class="pmv-bd"></div>';
@@ -2121,6 +2141,9 @@
     render(w, el, bd);
 
     el.addEventListener('mousedown', function () { front(w); save(); }, true);
+    el.querySelector('.pmv-zo').onclick = function () { zoomBy(w, el, 1 / 1.2); };
+    el.querySelector('.pmv-zi').onclick = function () { zoomBy(w, el, 1.2); };
+    el.querySelector('.pmv-zf').onclick = function () { w.zoom = null; if (el.pmvFrame) fitDoc(el.pmvFrame, w); save(); };
     el.querySelector('.pmv-pr').onclick = function () {
       if (el.pmvFrame && el.pmvFrame.contentWindow) { try { el.pmvFrame.contentWindow.focus(); el.pmvFrame.contentWindow.print(); return; } catch (e) {} }
       printOriginal(w);
