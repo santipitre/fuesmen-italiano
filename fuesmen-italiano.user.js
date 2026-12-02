@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Asistente FUESMEN -> Hospital Italiano
 // @namespace    fuesmen.local
-// @version      7.44
+// @version      7.45
 // @description  Asistente multiusuario: login Supabase, worklist y coordinacion (lock al cargar) en la nube. Muestra el N de turno de FUESMEN al lado de cada pedido y lo carga en "Numero de informe". v7: automatizacion SIN TURNO (busca DNI +-3 dias en FUESMEN y anula en Italiano con confirmacion en lote). v7.7: cache local de worklist => la info propia (turnos/badges/contadores) aparece al instante en cada recarga; refresca en segundo plano y repinta solo si cambio. v7.8: el N de pedido aparece en todas las filas (incluidas las sin turno). v7.9: en la grilla de FUESMEN el N° Ref aparece en TODAS las filas del turno (antes solo en la primera) y el badge se renombra a "N° Ref". v7.10: la anulacion SIN TURNO ahora sobrevive las recargas (cola en localStorage), procesa en tandas de 20 con confirmacion entre tandas y boton PARAR; ya no se marca anulado si no se encontro el boton baja(). v7.11: tras cada accion la vista vuelve al tope (el postback de GeneXus saltaba al fondo); se cancela si el usuario scrollea y se respeta la carga en lote. v7.26: boton copiar N Turno en grilla FUESMEN (HIS). v7.28: boton "Otorgar turno" en pendientes -> Vista Semanal + precarga Servicio+Estudio + overlay. v7.29: lee matricula y O.S. del detalle; DNI y matricula clickeables. v7.30: internados autocompleta Aseguradora=FINAMED SA y Cuenta=O.S. v7.31 FIX: cartel en localStorage (todas las pestanas) + no pisa el mensaje de exito. v7.32: cartel arrastrable; Nuevo Turno autocompleta Inst.Derivante=H ITALIANO y marca INT si internado. v7.33: el radio INT es _VMTIPOTURNO value=2 (los radios no tienen label ni id).
 // @updateURL    https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
 // @downloadURL  https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
@@ -50,7 +50,10 @@
     var b=document.createElement('button'); b.textContent='Actualizar ahora'; b.style.cssText='width:100%;font:700 13px Segoe UI;color:#fff;background:#d1242f;border:0;padding:9px;border-radius:8px;cursor:pointer'; b.onclick=openUpdate;
     note.appendChild(t); note.appendChild(b); box.insertBefore(note, box.firstChild);
   }
+  var LAST_VCHECK=0;
   function checkVersion(){
+    if(document.getElementById('fm-upd')) return;
+    LAST_VCHECK=Date.now();
     try{
       GM_xmlhttpRequest({ method:'GET', url:RAW_URL+'?cb='+Date.now(), headers:{'Range':'bytes=0-400','Cache-Control':'no-cache'},
         onload:function(r){ var ver=fmParseVer(r.responseText||''); if(!ver) return; LATEST_VER=ver;
@@ -1256,6 +1259,10 @@
   function start(){
     showUpdatedOk();
     checkVersion();
+    // v7.45: vuelve a revisar cada 3 min y al volver a la pestana, para avisar la version nueva sin recargar la pagina
+    setInterval(checkVersion, 3*60*1000);
+    document.addEventListener('visibilitychange', function(){ if(document.visibilityState==='visible' && Date.now()-LAST_VCHECK>60000) checkVersion(); });
+    window.addEventListener('focus', function(){ if(Date.now()-LAST_VCHECK>60000) checkVersion(); });
     if(/his\.fuesmen\.edu\.ar/i.test(location.host)){
       function runHis(){
         var h=location.hash||'';
