@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Asistente FUESMEN -> Hospital Italiano
 // @namespace    fuesmen.local
-// @version      7.46
-// @description  Asistente multiusuario: login Supabase, worklist y coordinacion (lock al cargar) en la nube. Muestra el N de turno de FUESMEN al lado de cada pedido y lo carga en "Numero de informe". v7: automatizacion SIN TURNO (busca DNI +-3 dias en FUESMEN y anula en Italiano con confirmacion en lote). v7.7: cache local de worklist => la info propia (turnos/badges/contadores) aparece al instante en cada recarga; refresca en segundo plano y repinta solo si cambio. v7.8: el N de pedido aparece en todas las filas (incluidas las sin turno). v7.9: en la grilla de FUESMEN el N° Ref aparece en TODAS las filas del turno (antes solo en la primera) y el badge se renombra a "N° Ref". v7.10: la anulacion SIN TURNO ahora sobrevive las recargas (cola en localStorage), procesa en tandas de 20 con confirmacion entre tandas y boton PARAR; ya no se marca anulado si no se encontro el boton baja(). v7.11: tras cada accion la vista vuelve al tope (el postback de GeneXus saltaba al fondo); se cancela si el usuario scrollea y se respeta la carga en lote. v7.26: boton copiar N Turno en grilla FUESMEN (HIS). v7.28: boton "Otorgar turno" en pendientes -> Vista Semanal + precarga Servicio+Estudio + overlay. v7.29: lee matricula y O.S. del detalle; DNI y matricula clickeables. v7.30: internados autocompleta Aseguradora=FINAMED SA y Cuenta=O.S. v7.31 FIX: cartel en localStorage (todas las pestanas) + no pisa el mensaje de exito. v7.32: cartel arrastrable; Nuevo Turno autocompleta Inst.Derivante=H ITALIANO y marca INT si internado. v7.33: el radio INT es _VMTIPOTURNO value=2 (los radios no tienen label ni id). v7.46: boton PLAY HIS: para los pedidos sin turno busca el DNI en el HIS y carga el N de turno como informe si N Referencia == N pedido, DNI coincide, turno unico y REA.
+// @version      7.47
+// @description  Asistente multiusuario: login Supabase, worklist y coordinacion (lock al cargar) en la nube. Muestra el N de turno de FUESMEN al lado de cada pedido y lo carga en "Numero de informe". v7: automatizacion SIN TURNO (busca DNI +-3 dias en FUESMEN y anula en Italiano con confirmacion en lote). v7.7: cache local de worklist => la info propia (turnos/badges/contadores) aparece al instante en cada recarga; refresca en segundo plano y repinta solo si cambio. v7.8: el N de pedido aparece en todas las filas (incluidas las sin turno). v7.9: en la grilla de FUESMEN el N° Ref aparece en TODAS las filas del turno (antes solo en la primera) y el badge se renombra a "N° Ref". v7.10: la anulacion SIN TURNO ahora sobrevive las recargas (cola en localStorage), procesa en tandas de 20 con confirmacion entre tandas y boton PARAR; ya no se marca anulado si no se encontro el boton baja(). v7.11: tras cada accion la vista vuelve al tope (el postback de GeneXus saltaba al fondo); se cancela si el usuario scrollea y se respeta la carga en lote. v7.26: boton copiar N Turno en grilla FUESMEN (HIS). v7.28: boton "Otorgar turno" en pendientes -> Vista Semanal + precarga Servicio+Estudio + overlay. v7.29: lee matricula y O.S. del detalle; DNI y matricula clickeables. v7.30: internados autocompleta Aseguradora=FINAMED SA y Cuenta=O.S. v7.31 FIX: cartel en localStorage (todas las pestanas) + no pisa el mensaje de exito. v7.32: cartel arrastrable; Nuevo Turno autocompleta Inst.Derivante=H ITALIANO y marca INT si internado. v7.33: el radio INT es _VMTIPOTURNO value=2 (los radios no tienen label ni id). v7.46: boton PLAY HIS: para los pedidos sin turno busca el DNI en el HIS y carga el N de turno como informe si N Referencia == N pedido, DNI coincide, turno unico y REA. v7.47: el boton se llama PLAY y procesa del ultimo (mas antiguo) al primero.
 // @updateURL    https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
 // @downloadURL  https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
 // @match        http://hitalianomza.no-ip.org:9000/*
@@ -474,12 +474,13 @@
       var est=cargaEstado(id);
       out.push({ pedidoId:id, dni:info.dni, fecha:info.fechaPedido, paciente:info.paciente, revisar:!!REVISAR[id], estado:est.k, quien:est.email||'' });
     });
-    return out;
+    // v7.47: del ultimo al primero de la lista (los mas antiguos tienen prioridad de carga)
+    return out.reverse();
   }
   function updatePlayBtn(){
     var b=document.getElementById('fm-bplay'); if(!b) return;
     if(playActive()){ b.textContent='⏹ Detener PLAY ('+playGet('fm_play_queue',[]).length+')'; b.style.background='#d1242f'; return; }
-    b.textContent='▶ PLAY HIS'; b.style.background='#8250df';
+    b.textContent='▶ PLAY'; b.style.background='#8250df';
   }
   function playStop(msg, color){
     try{ ['fm_play_active','fm_play_queue','fm_play_cur'].forEach(function(k){ localStorage.removeItem(k); }); sessionStorage.removeItem('fm_play_expect'); }catch(e){}
@@ -506,7 +507,7 @@
   function showPlayModal(){
     var all=playCandidates();
     var ok=all.filter(function(c){ return !c.revisar && c.estado!=='done' && c.estado!=='locked'; });
-    var m=playModalShell('▶ PLAY HIS: cargar N° de turno como informe ('+ok.length+')', '#8250df');
+    var m=playModalShell('▶ PLAY: cargar N° de turno como informe, del más antiguo al más nuevo ('+ok.length+')', '#8250df');
     var intro=document.createElement('div'); intro.style.cssText='color:#57606a;margin-bottom:8px';
     intro.textContent='Para cada pedido "sin turno" busca el DNI en el HIS (±3 días). Carga solo si el N° Referencia del HIS es igual al N° de pedido, el DNI coincide, hay un único turno y está REA. Si no, lo saltea y lo anota. Necesita la pestaña del HIS abierta y logueada (se abre sola) y el script lumen-his-refhi activo.';
     m.body.appendChild(intro);
@@ -533,7 +534,7 @@
     var rows=onlyIfNew?log.slice(from):log.slice(-200);
     if(onlyIfNew && !rows.length) return;
     var nOk=rows.filter(function(r){ return r.res==='cargado'; }).length;
-    var m=playModalShell('Registro PLAY HIS · '+nOk+' cargados · '+(rows.length-nOk)+' salteados', '#24292f');
+    var m=playModalShell('Registro PLAY · '+nOk+' cargados · '+(rows.length-nOk)+' salteados', '#24292f');
     var tbl=document.createElement('table'); tbl.style.cssText='width:100%;border-collapse:collapse';
     tbl.innerHTML='<tr style="text-align:left;color:#57606a;border-bottom:2px solid #eee"><th style="padding:4px">Hora</th><th>Pedido</th><th>DNI</th><th>Turno</th><th>Resultado</th><th>Motivo</th></tr>';
     rows.forEach(function(r){
