@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Asistente FUESMEN -> Hospital Italiano
 // @namespace    fuesmen.local
-// @version      7.45
-// @description  Asistente multiusuario: login Supabase, worklist y coordinacion (lock al cargar) en la nube. Muestra el N de turno de FUESMEN al lado de cada pedido y lo carga en "Numero de informe". v7: automatizacion SIN TURNO (busca DNI +-3 dias en FUESMEN y anula en Italiano con confirmacion en lote). v7.7: cache local de worklist => la info propia (turnos/badges/contadores) aparece al instante en cada recarga; refresca en segundo plano y repinta solo si cambio. v7.8: el N de pedido aparece en todas las filas (incluidas las sin turno). v7.9: en la grilla de FUESMEN el N° Ref aparece en TODAS las filas del turno (antes solo en la primera) y el badge se renombra a "N° Ref". v7.10: la anulacion SIN TURNO ahora sobrevive las recargas (cola en localStorage), procesa en tandas de 20 con confirmacion entre tandas y boton PARAR; ya no se marca anulado si no se encontro el boton baja(). v7.11: tras cada accion la vista vuelve al tope (el postback de GeneXus saltaba al fondo); se cancela si el usuario scrollea y se respeta la carga en lote. v7.26: boton copiar N Turno en grilla FUESMEN (HIS). v7.28: boton "Otorgar turno" en pendientes -> Vista Semanal + precarga Servicio+Estudio + overlay. v7.29: lee matricula y O.S. del detalle; DNI y matricula clickeables. v7.30: internados autocompleta Aseguradora=FINAMED SA y Cuenta=O.S. v7.31 FIX: cartel en localStorage (todas las pestanas) + no pisa el mensaje de exito. v7.32: cartel arrastrable; Nuevo Turno autocompleta Inst.Derivante=H ITALIANO y marca INT si internado. v7.33: el radio INT es _VMTIPOTURNO value=2 (los radios no tienen label ni id).
+// @version      7.46
+// @description  Asistente multiusuario: login Supabase, worklist y coordinacion (lock al cargar) en la nube. Muestra el N de turno de FUESMEN al lado de cada pedido y lo carga en "Numero de informe". v7: automatizacion SIN TURNO (busca DNI +-3 dias en FUESMEN y anula en Italiano con confirmacion en lote). v7.7: cache local de worklist => la info propia (turnos/badges/contadores) aparece al instante en cada recarga; refresca en segundo plano y repinta solo si cambio. v7.8: el N de pedido aparece en todas las filas (incluidas las sin turno). v7.9: en la grilla de FUESMEN el N° Ref aparece en TODAS las filas del turno (antes solo en la primera) y el badge se renombra a "N° Ref". v7.10: la anulacion SIN TURNO ahora sobrevive las recargas (cola en localStorage), procesa en tandas de 20 con confirmacion entre tandas y boton PARAR; ya no se marca anulado si no se encontro el boton baja(). v7.11: tras cada accion la vista vuelve al tope (el postback de GeneXus saltaba al fondo); se cancela si el usuario scrollea y se respeta la carga en lote. v7.26: boton copiar N Turno en grilla FUESMEN (HIS). v7.28: boton "Otorgar turno" en pendientes -> Vista Semanal + precarga Servicio+Estudio + overlay. v7.29: lee matricula y O.S. del detalle; DNI y matricula clickeables. v7.30: internados autocompleta Aseguradora=FINAMED SA y Cuenta=O.S. v7.31 FIX: cartel en localStorage (todas las pestanas) + no pisa el mensaje de exito. v7.32: cartel arrastrable; Nuevo Turno autocompleta Inst.Derivante=H ITALIANO y marca INT si internado. v7.33: el radio INT es _VMTIPOTURNO value=2 (los radios no tienen label ni id). v7.46: boton PLAY HIS: para los pedidos sin turno busca el DNI en el HIS y carga el N de turno como informe si N Referencia == N pedido, DNI coincide, turno unico y REA.
 // @updateURL    https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
 // @downloadURL  https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
 // @match        http://hitalianomza.no-ip.org:9000/*
@@ -213,7 +213,24 @@
     var turno=sessionStorage.getItem('fuesmen_turno'); var meta=sessionStorage.getItem('fuesmen_meta')||'';
     var auto=sessionStorage.getItem('fuesmen_autosave')==='1';
     var pid=sessionStorage.getItem('fuesmen_pedidoid')||''; var tn=sessionStorage.getItem('fuesmen_turno_n')||turno;
-    if(!turno){ toast('Asistente activo. Volve a la lista y apreta Cargar en un pedido.','#57606a'); return; }
+    if(!turno){
+      // v7.46 PLAY: si volvimos a esta pantalla despues de Guardar, seguir en la lista.
+      var pc=playActive()?playGet('fm_play_cur',null):null;
+      if(pc && pc.phase==='saving'){ setTimeout(function(){ location.href='/main/pedido-medico-grupo.php'; }, 1500); return; }
+      toast('Asistente activo. Volve a la lista y apreta Cargar en un pedido.','#57606a'); return;
+    }
+    var expect=sessionStorage.getItem('fm_play_expect');
+    if(expect){
+      var hid=document.querySelector('input[name="id_pedido_medico"]');
+      var real=hid?String(hid.value||'').trim():((document.body.innerText||'').match(/ID de informe:\s*(\d+)/)||[])[1]||'';
+      if(real!==expect){
+        ['fuesmen_turno','fuesmen_meta','fuesmen_autosave','fuesmen_pedidoid','fuesmen_turno_n','fm_play_expect'].forEach(function(k){ sessionStorage.removeItem(k); });
+        var pc2=playGet('fm_play_cur',null); if(pc2 && pc2.item) playLog(pc2.item,'error','La pantalla abrió el pedido '+(real||'?')+' en vez del '+expect+': NO se guardó', turno);
+        try{ localStorage.removeItem('fm_play_cur'); }catch(e){}
+        playStop('PLAY detenido: se abrió el pedido '+(real||'?')+' en vez del '+expect+'. No se guardó nada.','#d1242f');
+        return;
+      }
+    }
     input.value=turno; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true}));
     input.style.cssText+=';outline:3px solid #2ea043;background:#eaffea';
     sessionStorage.removeItem('fuesmen_turno'); sessionStorage.removeItem('fuesmen_meta'); sessionStorage.removeItem('fuesmen_autosave');
@@ -425,6 +442,269 @@
     a.click();
   }
 
+
+  // ============================================================
+  // ===== v7.46: PLAY HIS -> carga N de turno como informe =====
+  //  Para los pedidos "sin turno" (no estan en la worklist): la
+  //  ventana fuesmenHIS busca el DNI (+-3 dias) y espera el
+  //  N Referencia que pone lumen-his-refhi (span.lumen-ref).
+  //  Carga SOLO si: ref == N pedido, el DNI coincide, un unico
+  //  turno y estado REA. Saltea "A revisar", ya cargados y los
+  //  que no tienen ref. Puente: GM_setValue/GM_getValue (el HIS
+  //  hace polling; asi no hace falta window.open sin gesto).
+  // ============================================================
+  var PLAY_ST_TIMEOUT=60000;
+  function playActive(){ try{ return localStorage.getItem('fm_play_active')==='1'; }catch(e){ return false; } }
+  function playGet(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||'null'); return v===null?d:v; }catch(e){ return d; } }
+  function playSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  function playLog(it, res, motivo, turno){
+    var log=playGet('fm_play_log',[]);
+    log.push({ t:new Date().toLocaleString('es-AR'), pedido:it.pedidoId, dni:it.dni, paciente:it.paciente||'', turno:turno||'', res:res, motivo:motivo||'' });
+    if(log.length>500) log=log.slice(-500);
+    playSet('fm_play_log', log);
+  }
+  function playCandidates(){
+    var seen={}, out=[];
+    [].slice.call(document.querySelectorAll('[onclick*="informe("]')).forEach(function(a){
+      if(a.offsetParent===null) return;
+      var id=pedidoId(a); if(!id || seen[id]) return;
+      var row=pedidoRow(a)||a.closest('tr'); if(!row || !row.querySelector('.fm-dni-nomatch')) return;
+      seen[id]=1;
+      var info=parseRow(a); if(!info || !info.dni) return;
+      var est=cargaEstado(id);
+      out.push({ pedidoId:id, dni:info.dni, fecha:info.fechaPedido, paciente:info.paciente, revisar:!!REVISAR[id], estado:est.k, quien:est.email||'' });
+    });
+    return out;
+  }
+  function updatePlayBtn(){
+    var b=document.getElementById('fm-bplay'); if(!b) return;
+    if(playActive()){ b.textContent='⏹ Detener PLAY ('+playGet('fm_play_queue',[]).length+')'; b.style.background='#d1242f'; return; }
+    b.textContent='▶ PLAY HIS'; b.style.background='#8250df';
+  }
+  function playStop(msg, color){
+    try{ ['fm_play_active','fm_play_queue','fm_play_cur'].forEach(function(k){ localStorage.removeItem(k); }); sessionStorage.removeItem('fm_play_expect'); }catch(e){}
+    try{ GM_deleteValue('fm_play_req'); }catch(e){}
+    updatePlayBtn();
+    if(msg) toast(msg, color||'#9a6700');
+    setTimeout(function(){ showPlayLog(true); }, 600);
+  }
+  function playModalShell(title, color){
+    var old=document.getElementById('fm-play-modal'); if(old) old.remove();
+    var ov=document.createElement('div'); ov.id='fm-play-modal';
+    ov.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font-family:Segoe UI,sans-serif';
+    ov.onclick=function(e){ if(e.target===ov) ov.remove(); };
+    var box=document.createElement('div'); box.style.cssText='background:#fff;max-width:760px;width:94%;max-height:84vh;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.4)';
+    var head=document.createElement('div'); head.style.cssText='background:'+color+';color:#fff;padding:12px 16px;font:800 15px Segoe UI;display:flex;justify-content:space-between;align-items:center';
+    var ht=document.createElement('span'); ht.textContent=title; head.appendChild(ht);
+    var x=document.createElement('button'); x.textContent='✕'; x.style.cssText='background:transparent;border:0;color:#fff;font-size:18px;cursor:pointer'; x.onclick=function(){ ov.remove(); }; head.appendChild(x);
+    var body=document.createElement('div'); body.style.cssText='overflow:auto;padding:10px 16px;flex:1;font:13px Segoe UI';
+    var foot=document.createElement('div'); foot.style.cssText='padding:12px 16px;border-top:1px solid #eee;display:flex;gap:10px;justify-content:flex-end;align-items:center';
+    box.appendChild(head); box.appendChild(body); box.appendChild(foot); ov.appendChild(box); document.body.appendChild(ov);
+    return { ov:ov, body:body, foot:foot };
+  }
+  function playBtn(txt, bg, fg, border){ var b=document.createElement('button'); b.textContent=txt; b.style.cssText='font:800 13px Segoe UI;color:'+(fg||'#fff')+';background:'+bg+';border:'+(border||'0')+';padding:9px 15px;border-radius:9px;cursor:pointer'; return b; }
+  function showPlayModal(){
+    var all=playCandidates();
+    var ok=all.filter(function(c){ return !c.revisar && c.estado!=='done' && c.estado!=='locked'; });
+    var m=playModalShell('▶ PLAY HIS: cargar N° de turno como informe ('+ok.length+')', '#8250df');
+    var intro=document.createElement('div'); intro.style.cssText='color:#57606a;margin-bottom:8px';
+    intro.textContent='Para cada pedido "sin turno" busca el DNI en el HIS (±3 días). Carga solo si el N° Referencia del HIS es igual al N° de pedido, el DNI coincide, hay un único turno y está REA. Si no, lo saltea y lo anota. Necesita la pestaña del HIS abierta y logueada (se abre sola) y el script lumen-his-refhi activo.';
+    m.body.appendChild(intro);
+    var tbl=document.createElement('table'); tbl.style.cssText='width:100%;border-collapse:collapse';
+    tbl.innerHTML='<tr style="text-align:left;color:#57606a;border-bottom:2px solid #eee"><th style="padding:4px">Pedido N°</th><th>DNI</th><th>Paciente</th><th>Fecha</th><th></th></tr>';
+    all.forEach(function(c){
+      var tr=document.createElement('tr'); tr.style.cssText='border-bottom:1px solid #f0f0f0'+(ok.indexOf(c)<0?';color:#8c959f':'');
+      var why=c.revisar?'A revisar (se saltea)':(c.estado==='done'?'Ya cargado':(c.estado==='locked'?'Lo está cargando '+shortName(c.quien):''));
+      [c.pedidoId, c.dni, c.paciente, c.fecha, why].forEach(function(v,i){ var td=document.createElement('td'); td.style.padding='4px'; if(i===0) td.style.cssText+=';font-weight:800;color:#1f6feb'; td.textContent=v||''; tr.appendChild(td); });
+      tbl.appendChild(tr);
+    });
+    if(!all.length){ var e=document.createElement('div'); e.style.cssText='color:#57606a;padding:10px'; e.textContent='No hay pedidos "sin turno" visibles en la lista.'; m.body.appendChild(e); }
+    else m.body.appendChild(tbl);
+    var lg=playBtn('📋 Último registro','#f6f8fa','#24292f','1px solid #d0d7de'); lg.onclick=function(){ showPlayLog(false); };
+    var t1=playBtn('🔍 Probar 1','#f3eefe','#8250df','2px solid #8250df'); t1.disabled=!ok.length; if(!ok.length) t1.style.opacity='.5';
+    t1.onclick=function(){ m.ov.remove(); playStart(ok.slice(0,1)); };
+    var go=playBtn('▶ Todos ('+ok.length+')', ok.length?'#8250df':'#6e7781'); go.disabled=!ok.length;
+    go.onclick=function(){ m.ov.remove(); playStart(ok); };
+    var sp=document.createElement('span'); sp.style.flex='1';
+    m.foot.appendChild(lg); m.foot.appendChild(sp); m.foot.appendChild(t1); m.foot.appendChild(go);
+  }
+  function showPlayLog(onlyIfNew){
+    var log=playGet('fm_play_log',[]); var from=playGet('fm_play_log_from',0);
+    var rows=onlyIfNew?log.slice(from):log.slice(-200);
+    if(onlyIfNew && !rows.length) return;
+    var nOk=rows.filter(function(r){ return r.res==='cargado'; }).length;
+    var m=playModalShell('Registro PLAY HIS · '+nOk+' cargados · '+(rows.length-nOk)+' salteados', '#24292f');
+    var tbl=document.createElement('table'); tbl.style.cssText='width:100%;border-collapse:collapse';
+    tbl.innerHTML='<tr style="text-align:left;color:#57606a;border-bottom:2px solid #eee"><th style="padding:4px">Hora</th><th>Pedido</th><th>DNI</th><th>Turno</th><th>Resultado</th><th>Motivo</th></tr>';
+    rows.forEach(function(r){
+      var tr=document.createElement('tr'); tr.style.cssText='border-bottom:1px solid #f0f0f0';
+      [r.t, r.pedido, r.dni, r.turno, r.res, r.motivo].forEach(function(v,i){ var td=document.createElement('td'); td.style.padding='4px'; if(i===4) td.style.cssText+=';font-weight:800;color:'+(r.res==='cargado'?'#1a7f37':(r.res==='error'?'#d1242f':'#9a6700')); td.textContent=v||''; tr.appendChild(td); });
+      tbl.appendChild(tr);
+    });
+    m.body.appendChild(tbl);
+    var cp=playBtn('Copiar (Excel)','#f6f8fa','#24292f','1px solid #d0d7de');
+    cp.onclick=function(){ var txt='Hora\tPedido\tDNI\tTurno\tResultado\tMotivo\n'+rows.map(function(r){ return [r.t,r.pedido,r.dni,r.turno,r.res,r.motivo].join('\t'); }).join('\n'); fmCopyText(txt); toast('Registro copiado','#1a7f37'); };
+    m.foot.appendChild(cp);
+  }
+  function playStart(list){
+    if(!list||!list.length) return;
+    playSet('fm_play_queue', list.map(function(c){ return { pedidoId:c.pedidoId, dni:c.dni, fecha:c.fecha, paciente:c.paciente }; }));
+    playSet('fm_play_log_from', playGet('fm_play_log',[]).length);
+    try{ localStorage.setItem('fm_play_active','1'); localStorage.removeItem('fm_play_cur'); }catch(e){}
+    // Se abre/enfoca la ventana del HIS con el gesto del click (despues ya no hace falta window.open).
+    try{ window.open(hisOpenUrl('fuesmenPlay=1'),'fuesmenHIS'); }catch(e){}
+    updatePlayBtn();
+    toast('PLAY: '+list.length+' pedido(s). Esperando al HIS…','#8250df');
+    setTimeout(playStep, 2500);
+  }
+  var PLAY_POLL=null, PLAY_RESUMED=false;
+  function playStep(){
+    if(!playActive()) return;
+    clearTimeout(PLAY_POLL);
+    var cur=playGet('fm_play_cur',null);
+    if(cur && cur.phase==='saving'){
+      // Volvimos a la lista despues del Guardar.
+      playLog(cur.item, 'cargado', '', cur.turno);
+      try{ localStorage.removeItem('fm_play_cur'); sessionStorage.removeItem('fm_play_expect'); }catch(e){}
+      cur=null;
+    }
+    if(cur && cur.phase==='his'){ playWait(cur); return; }
+    var q=playGet('fm_play_queue',[]);
+    if(!q.length){ playStop('▶ PLAY terminado.','#1a7f37'); return; }
+    var it=q.shift(); playSet('fm_play_queue', q); updatePlayBtn();
+    if(REVISAR[it.pedidoId]){ playLog(it,'salteado','Marcado "A revisar"'); setTimeout(playStep,200); return; }
+    var est=cargaEstado(it.pedidoId);
+    if(est.k==='done'){ playLog(it,'salteado','Ya estaba cargado'); setTimeout(playStep,200); return; }
+    if(est.k==='locked'){ playLog(it,'salteado','Lo está cargando '+shortName(est.email)); setTimeout(playStep,200); return; }
+    if(!document.querySelector('[onclick*="informe('+it.pedidoId+')"]')){ playLog(it,'salteado','El pedido ya no está en la lista'); setTimeout(playStep,200); return; }
+    var id=it.pedidoId+'-'+Date.now();
+    cur={ phase:'his', id:id, item:it, t:Date.now() }; playSet('fm_play_cur', cur);
+    try{ GM_setValue('fm_play_req', JSON.stringify({ id:id, pedido:it.pedidoId, dni:it.dni, fecha:it.fecha, t:Date.now() })); }catch(e){}
+    var e0=liveRow({id:it.pedidoId}); if(e0){ e0.scrollIntoView({block:'center'}); flashRow(e0,'#8250df','#efe6ff'); }
+    toast('PLAY: buscando DNI '+it.dni+' (pedido '+it.pedidoId+') en el HIS… · quedan '+q.length,'#8250df');
+    playWait(cur);
+  }
+  function playWait(cur){
+    if(!playActive()) return;
+    var res=null; try{ res=JSON.parse(GM_getValue('fm_play_res','null')); }catch(e){}
+    if(!res || res.id!==cur.id){
+      var hb=0; try{ hb=+GM_getValue('fm_play_hb',0)||0; }catch(e){}
+      if(Date.now()-cur.t > PLAY_ST_TIMEOUT){
+        playLog(cur.item,'error', (Date.now()-hb>15000)?'La pestaña del HIS no responde (¿cerrada o sin login?)':'El HIS tardó demasiado');
+        try{ localStorage.removeItem('fm_play_cur'); }catch(e){}
+        playStop('PLAY detenido: el HIS no respondió. Dejá abierta la pestaña del HIS (logueada) y volvé a apretar PLAY.','#d1242f');
+        return;
+      }
+      PLAY_POLL=setTimeout(function(){ playWait(cur); }, 700); return;
+    }
+    try{ localStorage.removeItem('fm_play_cur'); }catch(e){}
+    var it=cur.item;
+    if(res.status==='fatal'){ playLog(it,'error',res.motivo); playStop('PLAY detenido: '+res.motivo,'#d1242f'); return; }
+    if(res.status!=='ok'){ playLog(it,'salteado',res.motivo, res.turno); setTimeout(playStep,300); return; }
+    // OK: abrir Carga informe, pegar y Guardar (fillMode con autosave + chequeo de ID).
+    var a=null, all=document.querySelectorAll('[onclick*="informe('+it.pedidoId+')"]');
+    for(var i=0;i<all.length;i++){ if(all[i].offsetParent!==null){ a=all[i]; break; } }
+    if(!a) a=all[0];
+    if(!a){ playLog(it,'salteado','El pedido ya no está en la lista', res.turno); setTimeout(playStep,300); return; }
+    playSet('fm_play_cur', { phase:'saving', item:it, turno:res.turno, t:Date.now() });
+    cargaUpsert(it.pedidoId, res.turno, 'en_curso');
+    sessionStorage.setItem('fuesmen_turno', res.turno);
+    sessionStorage.setItem('fuesmen_meta', 'PLAY HIS · pedido '+it.pedidoId);
+    sessionStorage.setItem('fuesmen_autosave','1');
+    sessionStorage.setItem('fuesmen_pedidoid', it.pedidoId);
+    sessionStorage.setItem('fuesmen_turno_n', String(res.turno));
+    sessionStorage.setItem('fm_play_expect', it.pedidoId);
+    toast('PLAY: pedido '+it.pedidoId+' → turno '+res.turno+'. Cargando…','#1a7f37');
+    a.click();
+  }
+
+  // ---- lado HIS: responde los pedidos del PLAY (solo la ventana fuesmenHIS) ----
+  var PLAY_HIS_BUSY=null;
+  function playHisRows(dni){
+    var out=[];
+    [].slice.call(document.querySelectorAll('a[href*="hmuestraturno"]')).forEach(function(a){
+      if(a.dataset.fmPlayOld) return;
+      var m=(a.getAttribute('href')||'').match(/hmuestraturno\?(\d+)/); if(!m) return;
+      var tr=a.closest('tr'); if(!tr) return;
+      var cells=[].slice.call(tr.children);
+      var dniOk=cells.some(function(td){ return (td.textContent||'').replace(/\D/g,'')===dni; });
+      var td=a.closest('td'); var est=td&&td.nextElementSibling ? (td.nextElementSibling.textContent||'').replace(/\s+/g,'').toUpperCase() : '';
+      var refEl=tr.querySelector('.lumen-ref'), offEl=tr.querySelector('.lumen-ref-off');
+      out.push({ turno:m[1], dniOk:dniOk, estado:est, ref:refEl?(refEl.textContent||'').replace(/\D/g,''):'', off:offEl?(offEl.textContent||'').trim():'' });
+    });
+    return out;
+  }
+  function playHisReply(req, status, motivo, turno){
+    try{ GM_setValue('fm_play_res', JSON.stringify({ id:req.id, status:status, motivo:motivo||'', turno:turno||'' })); }catch(e){}
+    try{ sessionStorage.removeItem('fm_play_his'); }catch(e){}
+    PLAY_HIS_BUSY=null;
+    toast('PLAY · pedido '+req.pedido+': '+(status==='ok'?('turno '+turno):motivo), status==='ok'?'#1a7f37':(status==='fatal'?'#d1242f':'#9a6700'));
+  }
+  // El BUSCAR del HIS a veces recarga la pagina entera (POST a hturno?1) y a veces
+  // repinta por AJAX. Por eso el estado vive en sessionStorage (fm_play_his) y la
+  // espera se retoma sola en la pagina nueva. PLAY_HIS_HERE = esta carga de pagina
+  // fue la que apreto BUSCAR (todavia puede venir la recarga).
+  var PLAY_HIS_HERE=null;
+  function playHisPoll(){
+    if(window.name!=='fuesmenHIS') return;
+    try{ GM_setValue('fm_play_hb', Date.now()); }catch(e){}
+    if(PLAY_HIS_BUSY) return;
+    var req=null; try{ req=JSON.parse(GM_getValue('fm_play_req','null')); }catch(e){}
+    if(!req || !req.id) return;
+    var done=null; try{ done=JSON.parse(GM_getValue('fm_play_res','null')); }catch(e){}
+    if(done && done.id===req.id) return;
+    if(Date.now()-(req.t||0) > PLAY_ST_TIMEOUT) return;
+    var st=null; try{ st=JSON.parse(sessionStorage.getItem('fm_play_his')||'null'); }catch(e){}
+    PLAY_HIS_BUSY=req.id;
+    if(!st || st.id!==req.id){
+      // Pedido nuevo: marcar la grilla vieja y buscar el DNI.
+      [].slice.call(document.querySelectorAll('a[href*="hmuestraturno"]')).forEach(function(a){ a.dataset.fmPlayOld='1'; });
+      var campo=document.getElementById('_DOCUMENTOPERSONA') || hisFindField(/N[º°o]?\.?\s*Doc/i,12);
+      if(!campo){ playHisReply(req,'fatal','No encuentro el campo N° Doc en el HIS (¿sesión vencida o la pestaña no está en Turnos?)'); return; }
+      st={ id:req.id, t0:Date.now() };
+      try{ sessionStorage.setItem('fm_play_his', JSON.stringify(st)); }catch(e){}
+      PLAY_HIS_HERE=req.id;
+      hisModeDni(req.dni, req.fecha);
+    }
+    playHisWait(req, st);
+  }
+  function playHisWait(req, st){
+    if(PLAY_HIS_BUSY!==req.id) return;
+    var el=Date.now()-st.t0;
+    var here=(PLAY_HIS_HERE===req.id);   // true: puede que la recarga todavia no haya llegado
+    var again=function(ms){ setTimeout(function(){ playHisWait(req, st); }, ms||500); };
+    if(el>45000){ playHisReply(req,'skip','El HIS no devolvió la búsqueda a tiempo'); return; }
+    var rows=playHisRows(req.dni);
+    if(!rows.length){
+      var rc=hisResultCount();
+      var oldLeft=!!document.querySelector('a[data-fm-play-old]');
+      var docOk=((document.getElementById('_DOCUMENTOPERSONA')||{}).value||'').replace(/\D/g,'')===String(req.dni);
+      var listo = rc.ok && rc.turnos===0 && !oldLeft && docOk && (!here || el>15000) && el>1500;
+      if(listo){ playHisReply(req,'skip','Sin turnos en el HIS para ese DNI (±3 días del pedido)'); return; }
+      again(500); return;
+    }
+    rows=rows.filter(function(r){ return r.dniOk; });
+    if(!rows.length){ if(!here && el>8000){ playHisReply(req,'skip','El HIS devolvió turnos de otro DNI'); return; } again(500); return; }
+    if(rows.some(function(r){ return /falta aprender/i.test(r.off); })){ playHisReply(req,'fatal','lumen-his-refhi no sabe pedir la referencia (falta aprender): panel abajo a la izquierda del HIS → Aprender (1 click)'); return; }
+    var pend=rows.some(function(r){ return !r.ref && /buscando/i.test(r.off); });
+    if(pend && el<35000){ again(700); return; }
+    var match=rows.filter(function(r){ return r.ref===String(req.pedido); });
+    var turnos={}; match.forEach(function(r){ turnos[r.turno]=r; });
+    var ks=Object.keys(turnos);
+    if(!ks.length){
+      var refs=rows.map(function(r){ return r.ref; }).filter(Boolean);
+      if(!refs.length){
+        var hayRefhi=rows.some(function(r){ return r.off; });
+        playHisReply(req,'skip', pend?'La referencia no llegó a tiempo':(hayRefhi?'Sin N° Referencia en el HIS':'Sin N° Referencia (¿lumen-his-refhi activo?)'));
+      } else playHisReply(req,'skip','Ningún turno tiene referencia '+req.pedido+' (hay: '+refs.join(', ')+')');
+      return;
+    }
+    if(ks.length>1){ playHisReply(req,'skip','Más de un turno con referencia '+req.pedido+': '+ks.join(', ')); return; }
+    var r=turnos[ks[0]];
+    if(r.estado!=='REA'){ playHisReply(req,'skip','Turno '+r.turno+' no está REA (estado: '+(r.estado||'pendiente')+')', r.turno); return; }
+    playHisReply(req,'ok','',r.turno);
+  }
+
   // ---- helpers FUESMEN ----
   function weekdayEs(ddmmyyyy){
     var m=(ddmmyyyy||'').match(/(\d{2})\D(\d{2})\D(\d{4})/); if(!m) return '';
@@ -546,7 +826,8 @@
     var b3=document.createElement('button'); b3.id='fm-b3';
     var b6=document.createElement('button'); b6.id='fm-b6';
     var b7=document.createElement('button'); b7.id='fm-b7';
-    [b4,b5,b1,b6,b7,b2,b3].forEach(function(b){ b.style.cssText='font:700 13px Segoe UI;color:#fff;border:0;padding:9px 14px;border-radius:8px;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.3)'; });
+    var bp=document.createElement('button'); bp.id='fm-bplay';
+    [bp,b4,b5,b1,b6,b7,b2,b3].forEach(function(b){ b.style.cssText='font:700 13px Segoe UI;color:#fff;border:0;padding:9px 14px;border-radius:8px;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.3)'; });
     b4.onclick=function(){ if(queueActive()){ try{ localStorage.removeItem('fuesmen_queue_active'); localStorage.removeItem('fuesmen_queue'); }catch(e){} toast('Carga en lote detenida.','#9a6700'); updateSafeBtn(); return; } showSafeModal(); };
     b5.onclick=function(){ viewSinTurno=false; viewHarefield=!viewHarefield; if(viewHarefield){ viewRevisar=false; soloMatch=false; try{localStorage.setItem('fuesmen_solomatch','0');}catch(e){} } try{localStorage.setItem('fuesmen_harefield',viewHarefield?'1':'0');}catch(e){} applyView(true); };
     b1.onclick=function(){ viewSinTurno=false; viewRevisar=false; viewHarefield=false; try{localStorage.setItem('fuesmen_harefield','0');}catch(e){} soloMatch=!soloMatch; try{localStorage.setItem('fuesmen_solomatch',soloMatch?'1':'0');}catch(e){} applyView(true); };
@@ -554,14 +835,16 @@
     b6.onclick=function(){ viewHarefield=false; viewRevisar=false; soloMatch=false; try{localStorage.setItem('fuesmen_harefield','0');localStorage.setItem('fuesmen_solomatch','0');}catch(e){} viewSinTurno=!viewSinTurno; applyView(true); };
     b7.textContent='🤖 Anular SIN TURNO'; b7.style.background='#a40e26'; b7.title='Automatiza los SIN TURNO: busca cada DNI ±3 días en FUESMEN y, con tu confirmación, anula en Italiano los que no tengan turno.';
     b7.onclick=function(){ startSinTurnoFlow(); };
+    bp.title='Para los pedidos sin turno: busca el DNI en el HIS y, si el N° Referencia es igual al N° de pedido (y el turno está REA), carga el N° de turno en Número de informe y guarda.';
+    bp.onclick=function(){ if(playActive()){ playStop('PLAY detenido.','#9a6700'); return; } showPlayModal(); };
     b3.textContent='⬇ Ir al final'; b3.style.background='#444c56';
     b3.onclick=function(){ window.scrollTo({top:document.documentElement.scrollHeight, behavior:'smooth'}); };
     var who=document.createElement('span'); who.style.cssText='font:600 12px Segoe UI;color:#fff;background:#24292f;padding:6px 10px;border-radius:8px'; who.textContent='👤 '+shortName(sbEmail());
     var bx=document.createElement('button'); bx.textContent='Salir'; bx.style.cssText='font:700 12px Segoe UI;color:#fff;background:#6e7781;border:0;padding:9px 12px;border-radius:8px;cursor:pointer';
     bx.onclick=function(){ sbClearSession(); location.reload(); };
-    bar.appendChild(b4); bar.appendChild(b5); bar.appendChild(b1); bar.appendChild(b6); bar.appendChild(b7); bar.appendChild(b2); bar.appendChild(b3); bar.appendChild(who); bar.appendChild(bx);
+    bar.appendChild(bp); bar.appendChild(b4); bar.appendChild(b5); bar.appendChild(b1); bar.appendChild(b6); bar.appendChild(b7); bar.appendChild(b2); bar.appendChild(b3); bar.appendChild(who); bar.appendChild(bx);
     document.body.appendChild(bar);
-    updateToggleLabels(); updateSafeBtn();
+    updateToggleLabels(); updateSafeBtn(); updatePlayBtn();
   }
 
   function annotate(){
@@ -1207,6 +1490,7 @@
       if(queueActive()){ injectToggle(); setTimeout(processQueue, 200); return; }
       buildIndex(list); buildPedidoMap(list); buildSafeIndex(list);
       injectToggle(); annotate();
+      if(playActive() && !PLAY_RESUMED){ PLAY_RESUMED=true; setTimeout(function(){ annotate(); playStep(); }, 1800); }
       if(!FM_SETUP_DONE){
         FM_SETUP_DONE=true;
         [120,350,800,1600,3000].forEach(function(ms){ setTimeout(annotate, ms); });
@@ -1282,12 +1566,18 @@
       sinturnoWorker();
       [900,2200].forEach(function(ms){ setTimeout(sinturnoWorker, ms); });
       setInterval(sinturnoWorker, 4000);
+      // v7.46: PLAY HIS (solo responde la ventana fuesmenHIS)
+      setInterval(playHisPoll, 1000);
       var ht; new MutationObserver(function(){ clearTimeout(ht); ht=setTimeout(function(){ annotateHisGrid(); hisCopyTurno(); },400); }).observe(document.body,{childList:true,subtree:true});
       return;
     }
     var input=document.querySelector('#numero_informe');
     if(input){ fillMode(input); return; }
-    if(!/pedido-medico-grupo/i.test(location.pathname)) return;
+    if(!/pedido-medico-grupo/i.test(location.pathname)){
+      var pcx=playActive()?playGet('fm_play_cur',null):null;
+      if(pcx && pcx.phase==='saving' && /hitalianomza/i.test(location.host)){ setTimeout(function(){ location.href='/main/pedido-medico-grupo.php'; }, 2000); }
+      return;
+    }
     sbWithToken(function(t){
       if(t){ enterApp(); }
       else { showLogin(enterApp); }
