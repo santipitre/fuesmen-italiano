@@ -610,7 +610,7 @@
     playSet('fm_play_cur', { phase:'saving', item:it, turno:res.turno, t:Date.now() });
     cargaUpsert(it.pedidoId, res.turno, 'en_curso');
     sessionStorage.setItem('fuesmen_turno', res.turno);
-    sessionStorage.setItem('fuesmen_meta', 'PLAY HIS · pedido '+it.pedidoId);
+    sessionStorage.setItem('fuesmen_meta', 'PLAY · pedido '+it.pedidoId);
     sessionStorage.setItem('fuesmen_autosave','1');
     sessionStorage.setItem('fuesmen_pedidoid', it.pedidoId);
     sessionStorage.setItem('fuesmen_turno_n', String(res.turno));
