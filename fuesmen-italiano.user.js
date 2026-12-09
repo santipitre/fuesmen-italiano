@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Asistente FUESMEN -> Hospital Italiano
 // @namespace    fuesmen.local
-// @version      7.47
-// @description  Asistente multiusuario: login Supabase, worklist y coordinacion (lock al cargar) en la nube. Muestra el N de turno de FUESMEN al lado de cada pedido y lo carga en "Numero de informe". v7: automatizacion SIN TURNO (busca DNI +-3 dias en FUESMEN y anula en Italiano con confirmacion en lote). v7.7: cache local de worklist => la info propia (turnos/badges/contadores) aparece al instante en cada recarga; refresca en segundo plano y repinta solo si cambio. v7.8: el N de pedido aparece en todas las filas (incluidas las sin turno). v7.9: en la grilla de FUESMEN el N° Ref aparece en TODAS las filas del turno (antes solo en la primera) y el badge se renombra a "N° Ref". v7.10: la anulacion SIN TURNO ahora sobrevive las recargas (cola en localStorage), procesa en tandas de 20 con confirmacion entre tandas y boton PARAR; ya no se marca anulado si no se encontro el boton baja(). v7.11: tras cada accion la vista vuelve al tope (el postback de GeneXus saltaba al fondo); se cancela si el usuario scrollea y se respeta la carga en lote. v7.26: boton copiar N Turno en grilla FUESMEN (HIS). v7.28: boton "Otorgar turno" en pendientes -> Vista Semanal + precarga Servicio+Estudio + overlay. v7.29: lee matricula y O.S. del detalle; DNI y matricula clickeables. v7.30: internados autocompleta Aseguradora=FINAMED SA y Cuenta=O.S. v7.31 FIX: cartel en localStorage (todas las pestanas) + no pisa el mensaje de exito. v7.32: cartel arrastrable; Nuevo Turno autocompleta Inst.Derivante=H ITALIANO y marca INT si internado. v7.33: el radio INT es _VMTIPOTURNO value=2 (los radios no tienen label ni id). v7.46: boton PLAY HIS: para los pedidos sin turno busca el DNI en el HIS y carga el N de turno como informe si N Referencia == N pedido, DNI coincide, turno unico y REA. v7.47: el boton se llama PLAY y procesa del ultimo (mas antiguo) al primero.
+// @version      7.48
+// @description  Asistente multiusuario: login Supabase, worklist y coordinacion (lock al cargar) en la nube. Muestra el N de turno de FUESMEN al lado de cada pedido y lo carga en "Numero de informe". v7: automatizacion SIN TURNO (busca DNI +-3 dias en FUESMEN y anula en Italiano con confirmacion en lote). v7.7: cache local de worklist => la info propia (turnos/badges/contadores) aparece al instante en cada recarga; refresca en segundo plano y repinta solo si cambio. v7.8: el N de pedido aparece en todas las filas (incluidas las sin turno). v7.9: en la grilla de FUESMEN el N° Ref aparece en TODAS las filas del turno (antes solo en la primera) y el badge se renombra a "N° Ref". v7.10: la anulacion SIN TURNO ahora sobrevive las recargas (cola en localStorage), procesa en tandas de 20 con confirmacion entre tandas y boton PARAR; ya no se marca anulado si no se encontro el boton baja(). v7.11: tras cada accion la vista vuelve al tope (el postback de GeneXus saltaba al fondo); se cancela si el usuario scrollea y se respeta la carga en lote. v7.26: boton copiar N Turno en grilla FUESMEN (HIS). v7.28: boton "Otorgar turno" en pendientes -> Vista Semanal + precarga Servicio+Estudio + overlay. v7.29: lee matricula y O.S. del detalle; DNI y matricula clickeables. v7.30: internados autocompleta Aseguradora=FINAMED SA y Cuenta=O.S. v7.31 FIX: cartel en localStorage (todas las pestanas) + no pisa el mensaje de exito. v7.32: cartel arrastrable; Nuevo Turno autocompleta Inst.Derivante=H ITALIANO y marca INT si internado. v7.33: el radio INT es _VMTIPOTURNO value=2 (los radios no tienen label ni id). v7.46: boton PLAY HIS: para los pedidos sin turno busca el DNI en el HIS y carga el N de turno como informe si N Referencia == N pedido, DNI coincide, turno unico y REA. v7.47: el boton se llama PLAY y procesa del ultimo (mas antiguo) al primero. v7.48: los salteados quedan en Pendiente revisar; si refhi no pinta en un turno H ITAL/PAMI frena; hora 24h.
 // @updateURL    https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
 // @downloadURL  https://raw.githubusercontent.com/santipitre/fuesmen-italiano/main/fuesmen-italiano.user.js
 // @match        http://hitalianomza.no-ip.org:9000/*
@@ -459,7 +459,7 @@
   function playSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
   function playLog(it, res, motivo, turno){
     var log=playGet('fm_play_log',[]);
-    log.push({ t:new Date().toLocaleString('es-AR'), pedido:it.pedidoId, dni:it.dni, paciente:it.paciente||'', turno:turno||'', res:res, motivo:motivo||'' });
+    log.push({ t:new Date().toLocaleString('es-AR',{hour12:false}), pedido:it.pedidoId, dni:it.dni, paciente:it.paciente||'', turno:turno||'', res:res, motivo:motivo||'' });
     if(log.length>500) log=log.slice(-500);
     playSet('fm_play_log', log);
   }
@@ -601,7 +601,12 @@
     try{ localStorage.removeItem('fm_play_cur'); }catch(e){}
     var it=cur.item;
     if(res.status==='fatal'){ playLog(it,'error',res.motivo); playStop('PLAY detenido: '+res.motivo,'#d1242f'); return; }
-    if(res.status!=='ok'){ playLog(it,'salteado',res.motivo, res.turno); setTimeout(playStep,300); return; }
+    if(res.status==='retry'){ playLog(it,'error',res.motivo+' (no se marcó)', res.turno); setTimeout(playStep,300); return; }
+    if(res.status!=='ok'){
+      // v7.48: todo pedido salteado por el HIS queda en "Pendiente revisar"
+      revSet(it.pedidoId, true); try{ applyView(); }catch(e){}
+      playLog(it,'salteado → a revisar',res.motivo, res.turno); setTimeout(playStep,300); return;
+    }
     // OK: abrir Carga informe, pegar y Guardar (fillMode con autosave + chequeo de ID).
     var a=null, all=document.querySelectorAll('[onclick*="informe('+it.pedidoId+')"]');
     for(var i=0;i<all.length;i++){ if(all[i].offsetParent!==null){ a=all[i]; break; } }
@@ -631,7 +636,10 @@
       var dniOk=cells.some(function(td){ return (td.textContent||'').replace(/\D/g,'')===dni; });
       var td=a.closest('td'); var est=td&&td.nextElementSibling ? (td.nextElementSibling.textContent||'').replace(/\s+/g,'').toUpperCase() : '';
       var refEl=tr.querySelector('.lumen-ref'), offEl=tr.querySelector('.lumen-ref-off');
-      out.push({ turno:m[1], dniOk:dniOk, estado:est, ref:refEl?(refEl.textContent||'').replace(/\D/g,''):'', off:offEl?(offEl.textContent||'').trim():'' });
+      var aseg='', tbl=tr.closest('table');
+      if(tbl){ var ths=[].slice.call(tbl.querySelectorAll('th')).filter(function(h){ return /^Asegur/i.test((h.textContent||'').trim()) && h.parentElement.children.length===tr.children.length; });
+        var th=ths[ths.length-1]; if(th && tr.children[th.cellIndex]) aseg=(tr.children[th.cellIndex].textContent||'').replace(/\s+/g,' ').trim(); }
+      out.push({ aseg:aseg, turno:m[1], dniOk:dniOk, estado:est, ref:refEl?(refEl.textContent||'').replace(/\D/g,''):'', off:offEl?(offEl.textContent||'').trim():'' });
     });
     return out;
   }
@@ -674,7 +682,7 @@
     var el=Date.now()-st.t0;
     var here=(PLAY_HIS_HERE===req.id);   // true: puede que la recarga todavia no haya llegado
     var again=function(ms){ setTimeout(function(){ playHisWait(req, st); }, ms||500); };
-    if(el>45000){ playHisReply(req,'skip','El HIS no devolvió la búsqueda a tiempo'); return; }
+    if(el>45000){ playHisReply(req,'retry','El HIS no devolvió la búsqueda a tiempo'); return; }
     var rows=playHisRows(req.dni);
     if(!rows.length){
       var rc=hisResultCount();
@@ -695,8 +703,13 @@
     if(!ks.length){
       var refs=rows.map(function(r){ return r.ref; }).filter(Boolean);
       if(!refs.length){
-        var hayRefhi=rows.some(function(r){ return r.off; });
-        playHisReply(req,'skip', pend?'La referencia no llegó a tiempo':(hayRefhi?'Sin N° Referencia en el HIS':'Sin N° Referencia (¿lumen-his-refhi activo?)'));
+        if(pend){ playHisReply(req,'retry','La referencia no llegó a tiempo'); return; }
+        if(rows.some(function(r){ return r.off; })){ playHisReply(req,'skip','Sin N° Referencia en el HIS'); return; }
+        // Sin ninguna marca de lumen-his-refhi: es normal si la aseguradora del turno no es H ITAL ni PAMI.
+        var asegs={}; rows.forEach(function(r){ if(r.aseg) asegs[r.aseg]=1; });
+        var aplica=rows.some(function(r){ return /H\.?\s*ITAL|PAMI/i.test(r.aseg); });
+        if(aplica || !Object.keys(asegs).length){ playHisReply(req,'fatal','lumen-his-refhi no está mostrando la referencia en el HIS (¿apagado en Tampermonkey o pestaña sin recargar?)'); return; }
+        playHisReply(req,'skip','Turno con aseguradora '+Object.keys(asegs).join('/')+': el HIS no muestra referencia (solo H ITAL/PAMI)');
       } else playHisReply(req,'skip','Ningún turno tiene referencia '+req.pedido+' (hay: '+refs.join(', ')+')');
       return;
     }
